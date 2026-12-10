@@ -24,8 +24,17 @@ export interface Ctx {
   addDays: (day: string, n: number) => string;
 }
 
-/** 每条 SQL 一组结果，顺序与 sql() 返回一致；单条时写 `([rows]) => …` */
+/** 每条 SQL 一组结果，顺序与 sql() 返回一致；单条时写 `([rows]) => …`。声明了 load 的，它返回的行追加为最后一组 */
 export type Results = Row[][];
+
+/** 浏览器里直接取 JSON，同一次刷新内同一 URL 只请求一次；非 2xx 不抛错，看 status */
+export type GetJson = (url: string) => Promise<{ status: number; body: unknown }>;
+
+/**
+ * SQL 之外的数据源（如线上配置、发布记录）：拿到 SQL 结果后执行，返回的行追加为 results 的最后一组，
+ * 与 SQL 一起随刷新重取、一起参与过期丢弃，失败时该卡显示取数失败。目标跨源时须对方允许 CORS。
+ */
+export type Load = (results: Results, ctx: Ctx, get: GetJson) => Promise<Row[]>;
 
 export type Foot = string | { text: string; warn: true };
 
@@ -34,6 +43,7 @@ interface CardBase {
   note?: string | ((ctx: Ctx) => string);
   wide?: boolean;
   sql: (ctx: Ctx) => string | string[];
+  load?: Load;
   format?: Format;
 }
 
@@ -106,6 +116,7 @@ export interface KpiTile {
 export interface KpiGroup {
   layout?: "big" | "list";
   sql: (ctx: Ctx) => string | string[];
+  load?: Load;
   tiles: (results: Results, ctx: Ctx) => KpiTile[];
 }
 

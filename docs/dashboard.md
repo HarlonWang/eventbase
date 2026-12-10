@@ -85,6 +85,7 @@ sql: (ctx) => `SELECT … WHERE day BETWEEN '${ctx.from}' AND '${ctx.to}' AND ${
 kpis: [
   { sql: (ctx) => [...], tiles: (results, ctx) => [{ label: "DAU（今日实时）", value, format?, hint?, compare?: { value, label } }] },
   { layout: "list", sql, tiles },   // 多个指标竖排在一张卡里
+  { sql, load: (results, ctx, get) => Promise<rows>, tiles },   // load 的行追加为 results 最后一组，见 §4.6
 ]
 ```
 
@@ -99,6 +100,7 @@ kpis: [
   title, note?: string | (ctx) => string, wide?: boolean,
   type: "line" | "bar" | "funnel" | "heatmap" | "table" | "matrix",
   sql: (ctx) => string | string[],          // 多条并发
+  load?: (results, ctx, get) => Promise<rows>,   // SQL 之外的数据源，见 §4.6
   data: (results, ctx) => Source,            // results: 每条 SQL 一组 rows；单条时写 ([rows]) => …
                                              // Source = ECharts dataset.source：首行表头、首列 x、其余每列一条序列
   format?: "int" | "pct" | "dur" | (v) => string,
@@ -113,6 +115,25 @@ kpis: [
 ```
 
 每张卡**独立取数、独立报错**：一条 SQL 失败只让该卡显示错误。空数据统一显示「区间内无数据」。
+
+### 4.6 SQL 之外的数据源（load）
+
+有些读数的基准不在埋点库里，而在别的服务上：例如覆盖率要拿线上正在发布的版本作分母的目标。KPI 与卡片都可声明 `load`：
+
+```ts
+load: async (results, ctx, get) => {
+  const keys = results[0];                          // 先由 SQL 查出要取哪些
+  return Promise.all(keys.map(async (k) => {
+    const { status, body } = await get(`https://config.example/${k.id}.json`);
+    return { id: k.id, current: status === 200 ? body.version : null };   // 404 = 没有，照实返回
+  }));
+},
+data: ([keys, current]) => …,                       // load 的行是 results 的最后一组
+```
+
+- 在该卡 SQL 返回之后执行，拿得到 SQL 结果，按它决定取什么；返回的行**追加为 results 的最后一组**，`data` / `tiles` / `foot` 签名不变。
+- `get(url)` 在同一次刷新内对同一 URL 只请求一次（多张卡读同一份不重复请求），返回 `{ status, body }`：非 2xx 不抛错，由调用方按 status 判断；body 不是 JSON 时为 null。网络错误照常抛出，该卡显示取数失败。
+- 与 SQL 一起随筛选变化与刷新重取、一起参与过期丢弃；跨源读取需对方允许 CORS。
 
 ### 4.5 组件
 

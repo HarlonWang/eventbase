@@ -1,6 +1,6 @@
 import type { ECharts, EChartsOption } from "echarts";
 import { ago, el, renderFoot, renderTable } from "./dom.js";
-import { memoize } from "./fetch.js";
+import { memoize, memoizeJson } from "./fetch.js";
 import { lazyLoader } from "./lazy.js";
 import { pivot } from "./source.js";
 import { compareText, formatter } from "./format.js";
@@ -8,7 +8,7 @@ import { barOption, funnelOption, heatmapOption, lineOption } from "./option.js"
 import { injectStyle } from "./style.js";
 import { currentMode, isDark, setMode, subscribeMode, THEME_MODES } from "./theme.js";
 import { addDays, dayList, todayOf } from "./time.js";
-import type { CardSpec, Ctx, DashboardSpec, KpiGroup, Option, Results, Row, Source, TableData } from "./types.js";
+import type { CardSpec, Ctx, DashboardSpec, GetJson, KpiGroup, Load, Option, Results, Row, Source, TableData } from "./types.js";
 
 declare const echarts: typeof import("echarts");
 
@@ -213,9 +213,16 @@ export function mount(root: HTMLElement, spec: DashboardSpec): { reload: () => P
     seq: number;
     ctx: Ctx;
     runAll: (q: string | string[]) => Promise<Results>;
+    get: GetJson;
     failures: string[];
   }
-  let round: Round = { seq, ctx: ctxNow(), runAll: batch(), failures: [] };
+  const newRound = (): Round => ({ seq, ctx: ctxNow(), runAll: batch(), get: memoizeJson((url) => fetch(url)), failures: [] });
+  let round: Round = newRound();
+  /** 一张卡 / 一组 KPI 的全部数据：SQL 并发，有 load 的再把它的行追加为最后一组 */
+  const resultsOf = async (r: Round, s: { sql: (ctx: Ctx) => string | string[]; load?: Load }): Promise<Results> => {
+    const results = await r.runAll(s.sql(r.ctx));
+    return s.load ? [...results, await s.load(results, r.ctx, r.get)] : results;
+  };
   const guard = async (r: Round, task: () => Promise<void>, onError: (msg: string) => void) => {
     try {
       await task();
@@ -233,7 +240,7 @@ export function mount(root: HTMLElement, spec: DashboardSpec): { reload: () => P
     const r = round;
     return guard(r, async () => {
       v.root.classList.add("eb-loading");
-      const results = await r.runAll(v.spec.sql(r.ctx)).finally(() => v.root.classList.remove("eb-loading"));
+      const results = await resultsOf(r, v.spec).finally(() => v.root.classList.remove("eb-loading"));
       if (r.seq !== seq) return;
       v.root.classList.remove("eb-unloaded");
       v.error.hidden = true;
@@ -259,7 +266,8 @@ export function mount(root: HTMLElement, spec: DashboardSpec): { reload: () => P
   for (const v of cards) io?.observe(v.root);
 
   async function reload(): Promise<void> {
-    const r: Round = round = { seq: ++seq, ctx: ctxNow(), runAll: batch(), failures: [] };
+    ++seq;
+    const r: Round = round = newRound();
     const { ctx, runAll } = r;
     for (const v of cards) {
       const n = v.spec.note;
@@ -270,7 +278,7 @@ export function mount(root: HTMLElement, spec: DashboardSpec): { reload: () => P
       ...(lazy ? lazy.invalidate(cards) : cards).map(loadCard),
       ...(spec.kpis ?? []).map((g, i) => guard(r, async () => {
         for (const box of kpiHosts[i].children) box.classList.add("eb-loading");
-        const results = await runAll(g.sql(ctx));
+        const results = await resultsOf(r, g);
         if (r.seq === seq) renderKpis(kpiHosts[i], g, results, ctx);
       }, (msg) => {
         kpiHosts[i].textContent = "";
