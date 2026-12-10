@@ -221,7 +221,8 @@ export function mount(root: HTMLElement, spec: DashboardSpec): { reload: () => P
   /** 一张卡 / 一组 KPI 的全部数据：SQL 并发，有 load 的再把它的行追加为最后一组 */
   const resultsOf = async (r: Round, s: { sql: (ctx: Ctx) => string | string[]; load?: Load }): Promise<Results> => {
     const results = await r.runAll(s.sql(r.ctx));
-    return s.load ? [...results, await s.load(results, r.ctx, r.get)] : results;
+    if (!s.load || r.seq !== seq) return results;
+    return [...results, await s.load(results, r.ctx, r.get)];
   };
   const guard = async (r: Round, task: () => Promise<void>, onError: (msg: string) => void) => {
     try {

@@ -118,22 +118,23 @@ kpis: [
 
 ### 4.6 SQL 之外的数据源（load）
 
-有些读数的基准不在埋点库里，而在别的服务上：例如覆盖率要拿线上正在发布的版本作分母的目标。KPI 与卡片都可声明 `load`：
+有些读数要对照埋点库之外的数据，例如别的服务上的一份 JSON 配置。KPI 与卡片都可声明 `load`：
 
 ```ts
 load: async (results, ctx, get) => {
   const keys = results[0];                          // 先由 SQL 查出要取哪些
   return Promise.all(keys.map(async (k) => {
     const { status, body } = await get(`https://config.example/${k.id}.json`);
-    return { id: k.id, current: status === 200 ? body.version : null };   // 404 = 没有，照实返回
+    const value = status === 200 && typeof body === "object" && body !== null && "value" in body ? body.value : null;
+    return { id: k.id, value };                     // 404 = 没有，照实返回
   }));
 },
 data: ([keys, current]) => …,                       // load 的行是 results 的最后一组
 ```
 
 - 在该卡 SQL 返回之后执行，拿得到 SQL 结果，按它决定取什么；返回的行**追加为 results 的最后一组**，`data` / `tiles` / `foot` 签名不变。
-- `get(url)` 在同一次刷新内对同一 URL 只请求一次（多张卡读同一份不重复请求），返回 `{ status, body }`：非 2xx 不抛错，由调用方按 status 判断；body 不是 JSON 时为 null。网络错误照常抛出，该卡显示取数失败。
-- 与 SQL 一起随筛选变化与刷新重取、一起参与过期丢弃；跨源读取需对方允许 CORS。
+- `get(url)` 在同一次刷新内对同一 URL 只请求一次（多张卡读同一份不重复请求），各卡拿到各自的 body 副本，返回 `{ status, body }`：非 2xx 不抛错，由调用方按 status 判断；body 不是 JSON 时为 null。网络错误与读响应体失败照常抛出，该卡显示取数失败。
+- 与 SQL 一起随筛选变化与刷新重取、一起参与过期丢弃（SQL 返回时该轮已被新一轮取代，则不再执行 load）；跨源读取需对方允许 CORS。
 
 ### 4.5 组件
 
